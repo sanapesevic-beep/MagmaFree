@@ -1,24 +1,44 @@
 settings:
-  menu-title: "&8Бесплатные награды"
+  menu-title: "&5Халява"
   menu-size: 54
   fill-empty-slots: true
-  fill-material: BLACK_STAINED_GLASS_PANE
+  fill-material: PURPLE_STAINED_GLASS_PANE
   claim-all-slot: 49
-  afk-check:
+  cooldown-reward:
     enabled: true
+    slot: 4
+    hours: 12
+    command: "cases give %player% free"
+    name: "&dКейс free &8| &bРаз в 12 часов"
+    icon-ready: ENDER_CHEST
+    icon-cooldown: LIGHT_BLUE_STAINED_GLASS_PANE
+    lore-ready:
+      - "&8────────────────────"
+      - "&7Награда: &fКейс free"
+      - "&aДоступно для получения"
+      - "&8────────────────────"
+    lore-cooldown:
+      - "&8────────────────────"
+      - "&7Награда: &fКейс free"
+      - "&cПерезарядка: &f%time%"
+      - "&8────────────────────"
+    sound: ENTITY_PLAYER_LEVELUP
+  afk-check:
+    enabled: false
     max-idle-seconds: 180
   database:
     file: "data.db"
 
 messages:
   no-permission: "&cНедостаточно прав."
-  reloaded: "&aКонфиг и награды перезагружены."
+  reloaded: "&d[MagmaFree] &fКонфиг и награды перезагружены."
   player-not-found: "&cИгрок не найден."
-  reward-claimed: "&aВы получили награду &f%reward%&a!"
-  already-claimed: "&cЭта награда уже получена."
-  not-enough-time: "&cНедостаточно времени: &f%played% &7/ &f%required%&c."
-  reset-player: "&aПрогресс и награды игрока &f%player% &aсброшены."
-  reset-all-confirm: "&eВнимание! Для полного сброса всех игроков введите &f/free reset * confirm&e."
-  reset-all-done: "&aВсе игроки и награды успешно сброшены."
-  time-added: "&aИгроку &f%player% &aдобавлено &f%minutes% мин&a."
+  reward-claimed: "&d[MagmaFree] &fВы забрали награду &b%reward%&f!"
+  already-claimed: "&7Эта награда уже получена."
+  not-enough-time: "&cНужно больше времени: &f%played% &7/ &b%required%&c."
+  cooldown-active: "&cКейс free будет доступен через &f%time%&c."
+  reset-player: "&d[MagmaFree] &fПрогресс игрока &b%player% &fсброшен."
+  reset-all-confirm: "&eДля полного вайпа всех игроков введите &f/free reset * confirm&e."
+  reset-all-done: "&d[MagmaFree] &fВсе игроки и награды сброшены."
+  time-added: "&d[MagmaFree] &fИгроку &b%player% &fдобавлено &b%minutes%м&f."
   
