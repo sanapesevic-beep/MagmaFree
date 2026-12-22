@@ -1,44 +1,51 @@
 package su.magmaworld.magmafree;
 
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 public final class GuiManager {
 
-    private final MagmaFreePlugin plugin;
-    private final RewardManager rewardManager;
-    private final StorageManager storage;
-    private final LegacyComponentSerializer legacy = LegacyComponentSerializer.legacyAmpersand();
+    public static final String COOLDOWN_REWARD_ID = "daily_free_12h";
 
-    public GuiManager(MagmaFreePlugin plugin, RewardManager rewardManager, StorageManager storage) {
+    private final MagmaFreePlugin plugin;
+    private final StorageManager storage;
+    private final RewardManager rewards;
+
+    public GuiManager(MagmaFreePlugin plugin, StorageManager storage, RewardManager rewards) {
         this.plugin = plugin;
-        this.rewardManager = rewardManager;
         this.storage = storage;
+        this.rewards = rewards;
+    }
+
+    public int getCooldownSlot() {
+        return plugin.getConfig().getInt("settings.cooldown-reward.slot", 4);
+    }
+
+    public int getClaimAllSlot() {
+        return plugin.getConfig().getInt("settings.claim-all-slot", 49);
+    }
+
+    public String getMenuTitle() {
+        return color(plugin.getConfig().getString("settings.menu-title", "&5Халява"));
     }
 
     public void openMenu(Player player) {
-        String rawTitle = plugin.getConfig().getString("settings.menu-title", "&8Бесплатные награды");
-        int size = normalizeSize(plugin.getConfig().getInt("settings.menu-size", 54));
-
-        FreeHolder holder = new FreeHolder();
-        Inventory inv = Bukkit.createInventory(holder, size, color(rawTitle));
-        holder.setInventory(inv);
+        int size = plugin.getConfig().getInt("settings.menu-size", 54);
+        Inventory inv = Bukkit.createInventory(null, size, getMenuTitle());
 
         if (plugin.getConfig().getBoolean("settings.fill-empty-slots", true)) {
-            Material fillMat = parseMaterial(plugin.getConfig().getString("settings.fill-material"), Material.BLACK_STAINED_GLASS_PANE);
+            Material fillMat = matchMaterial(plugin.getConfig().getString("settings.fill-material"), Material.PURPLE_STAINED_GLASS_PANE);
             ItemStack filler = createItem(fillMat, " ", List.of());
             for (int i = 0; i < size; i++) {
                 inv.setItem(i, filler);
@@ -47,167 +54,216 @@ public final class GuiManager {
 
         UUID uuid = player.getUniqueId();
         long playedSeconds = storage.getSeconds(uuid);
-        String playedFormatted = formatMinutes(playedSeconds / 60L);
+        long playedMinutes = playedSeconds / 60L;
 
-        for (Map.Entry<String, RewardEntry> entry : rewardManager.getAll().entrySet()) {
-            RewardEntry reward = entry.getValue();
-            if (reward.slot() < 0 || reward.slot() >= size) {
+        for (RewardManager.RewardEntry entry : rewards.getAll()) {
+            if (entry.slot() < 0 || entry.slot() >= size) {
                 continue;
             }
+            boolean claimed = storage.hasClaimed(uuid, entry.id());
+            boolean unlocked = playedMinutes >= entry.requiredMinutes();
 
-            boolean claimed = storage.hasClaimed(uuid, reward.id());
-            boolean unlocked = playedSeconds >= reward.requiredSeconds();
+            Material icon = claimed ? entry.iconClaimed() : (unlocked ? entry.iconAvailable() : entry.iconLocked());
+            String status = claimed ? "&aПолучено" : (unlocked ? "&dДоступно" : "&7Закрыто");
 
-            Material icon;
-            String statusText;
-            if (claimed) {
-                icon = reward.iconClaimed();
-                statusText = "&7Получено";
-            } else if (unlocked) {
-                icon = reward.iconAvailable();
-                statusText = "&aНажмите, чтобы забрать";
-            } else {
-                icon = reward.iconLocked();
-                statusText = "&cНедостаточно времени";
-            }
-
-            String requiredFormatted = formatMinutes(reward.requiredMinutes());
             List<String> lore = new ArrayList<>();
-            for (String line : reward.lore()) {
-                lore.add(line
-                        .replace("%played%", playedFormatted)
-                        .replace("%required%", requiredFormatted)
-                        .replace("%status%", statusText)
-                        .replace("%id%", reward.id()));
+            for (String line : entry.lore()) {
+                lore.add(color(line
+                        .replace("%played%", playedMinutes + "м")
+                        .replace("%required%", entry.requiredMinutes() + "м")
+                        .replace("%status%", status)));
             }
-
-            inv.setItem(reward.slot(), createItem(icon, reward.name(), lore));
+            inv.setItem(entry.slot(), createItem(icon, color(entry.name()), lore));
         }
 
-        int claimAllSlot = plugin.getConfig().getInt("settings.claim-all-slot", 49);
+        if (plugin.getConfig().getBoolean("settings.cooldown-reward.enabled", true)) {
+            int cdSlot = getCooldownSlot();
+            if (cdSlot >= 0 && cdSlot < size) {
+                long rem = getRemainingCooldownMs(uuid);
+                boolean ready = rem <= 0L;
+
+                String matName = plugin.getConfig().getString(
+                        ready ? "settings.cooldown-reward.icon-ready" : "settings.cooldown-reward.icon-cooldown",
+                        ready ? "ENDER_CHEST" : "LIGHT_BLUE_STAINED_GLASS_PANE"
+                );
+                Material icon = matchMaterial(matName, ready ? Material.ENDER_CHEST : Material.LIGHT_BLUE_STAINED_GLASS_PANE);
+
+                String name = plugin.getConfig().getString("settings.cooldown-reward.name", "&dКейс free &8| &bРаз в 12 часов");
+                List<String> rawLore = plugin.getConfig().getStringList(
+                        ready ? "settings.cooldown-reward.lore-ready" : "settings.cooldown-reward.lore-cooldown"
+                );
+                String formattedTime = formatDuration(rem);
+
+                List<String> lore = new ArrayList<>();
+                for (String line : rawLore) {
+                    lore.add(color(line.replace("%time%", formattedTime)));
+                }
+                inv.setItem(cdSlot, createItem(icon, color(name), lore));
+            }
+        }
+
+        int claimAllSlot = getClaimAllSlot();
         if (claimAllSlot >= 0 && claimAllSlot < size) {
             inv.setItem(claimAllSlot, createItem(
                     Material.CHEST,
-                    "&fЗабрать все доступные награды",
-                    List.of(
-                            "&7Ваше время: &f" + playedFormatted,
-                            "&7Нажмите для выдачи"
-                    )
+                    color("&dЗабрать всё"),
+                    List.of(color("&7Забрать доступные награды за онлайн"))
             ));
         }
 
         player.openInventory(inv);
     }
 
-    public boolean claimReward(Player player, RewardEntry reward) {
+    public boolean claimCooldownReward(Player player) {
+        if (!plugin.getConfig().getBoolean("settings.cooldown-reward.enabled", true)) {
+            return false;
+        }
         UUID uuid = player.getUniqueId();
-        if (storage.hasClaimed(uuid, reward.id())) {
-            player.sendMessage(color(getMessage("already-claimed", "&cЭта награда уже получена.")
-                    .replace("%reward%", reward.name())));
+        long rem = getRemainingCooldownMs(uuid);
+        if (rem > 0L) {
+            String msg = plugin.getConfig().getString("messages.cooldown-active", "&cКейс free будет доступен через &f%time%&c.");
+            player.sendMessage(color(msg.replace("%time%", formatDuration(rem))));
             return false;
         }
 
-        long playedSeconds = storage.getSeconds(uuid);
-        if (playedSeconds < reward.requiredSeconds()) {
-            String played = formatMinutes(playedSeconds / 60L);
-            String required = formatMinutes(reward.requiredMinutes());
-            player.sendMessage(color(getMessage("not-enough-time", "&cНедостаточно времени.")
-                    .replace("%played%", played)
-                    .replace("%required%", required)));
+        long now = System.currentTimeMillis();
+        storage.setCooldownClaimMs(uuid, COOLDOWN_REWARD_ID, now);
+
+        String cmd = plugin.getConfig().getString("settings.cooldown-reward.command", "cases give %player% free");
+        if (!cmd.isBlank()) {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", player.getName()));
+        }
+
+        String soundName = plugin.getConfig().getString("settings.cooldown-reward.sound", "ENTITY_PLAYER_LEVELUP");
+        Sound sound = matchSound(soundName);
+        if (sound != null) {
+            player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
+        }
+
+        String rewardName = plugin.getConfig().getString("settings.cooldown-reward.name", "Кейс free");
+        String msg = plugin.getConfig().getString("messages.reward-claimed", "&d[MagmaFree] &fВы забрали награду &b%reward%&f!");
+        player.sendMessage(color(msg.replace("%reward%", color(rewardName))));
+        return true;
+    }
+
+    public boolean claimReward(Player player, RewardManager.RewardEntry entry) {
+        if (COOLDOWN_REWARD_ID.equals(entry.id())) {
+            return claimCooldownReward(player);
+        }
+
+        UUID uuid = player.getUniqueId();
+        if (storage.hasClaimed(uuid, entry.id())) {
+            player.sendMessage(color(plugin.getConfig().getString("messages.already-claimed", "&7Эта награда уже получена.")));
             return false;
         }
 
-        storage.markClaimed(uuid, reward.id());
-
-        for (String cmd : reward.commands()) {
-            String parsed = cmd.replace("%player%", player.getName());
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), parsed);
+        long playedMinutes = storage.getSeconds(uuid) / 60L;
+        if (playedMinutes < entry.requiredMinutes()) {
+            String msg = plugin.getConfig().getString("messages.not-enough-time", "&cНужно больше времени: &f%played% &7/ &b%required%&c.");
+            player.sendMessage(color(msg
+                    .replace("%played%", playedMinutes + "м")
+                    .replace("%required%", entry.requiredMinutes() + "м")));
+            return false;
         }
 
-        if (reward.sound() != null) {
-            player.playSound(player.getLocation(), reward.sound(), 1.0f, 1.0f);
+        storage.markClaimed(uuid, entry.id());
+        for (String cmd : entry.commands()) {
+            if (!cmd.isBlank()) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", player.getName()));
+            }
         }
 
-        player.sendMessage(color(getMessage("reward-claimed", "&aВы получили награду &f%reward%&a!")
-                .replace("%reward%", reward.name())));
+        if (entry.sound() != null) {
+            player.playSound(player.getLocation(), entry.sound(), 1.0f, 1.0f);
+        }
+
+        String msg = plugin.getConfig().getString("messages.reward-claimed", "&d[MagmaFree] &fВы забрали награду &b%reward%&f!");
+        player.sendMessage(color(msg.replace("%reward%", color(entry.name()))));
         return true;
     }
 
     public void claimAll(Player player) {
         UUID uuid = player.getUniqueId();
-        long playedSeconds = storage.getSeconds(uuid);
+        long playedMinutes = storage.getSeconds(uuid) / 60L;
         int claimedCount = 0;
 
-        for (RewardEntry reward : rewardManager.getAll().values()) {
-            if (!storage.hasClaimed(uuid, reward.id()) && playedSeconds >= reward.requiredSeconds()) {
-                if (claimReward(player, reward)) {
-                    claimedCount++;
-                }
+        for (RewardManager.RewardEntry entry : rewards.getAll()) {
+            if (COOLDOWN_REWARD_ID.equals(entry.id())) {
+                continue;
+            }
+            if (storage.hasClaimed(uuid, entry.id())) {
+                continue;
+            }
+            if (playedMinutes < entry.requiredMinutes()) {
+                continue;
+            }
+            if (claimReward(player, entry)) {
+                claimedCount++;
             }
         }
 
         if (claimedCount == 0) {
-            player.sendMessage(color("&7Нет доступных для получения наград."));
+            player.sendMessage(color("&7Нет доступных наград для получения."));
         }
     }
 
-    private ItemStack createItem(Material material, String name, List<String> loreLines) {
-        ItemStack stack = new ItemStack(material);
-        ItemMeta meta = stack.getItemMeta();
-        if (meta != null) {
-            meta.displayName(color(name));
-            if (!loreLines.isEmpty()) {
-                List<Component> loreComponents = new ArrayList<>();
-                for (String line : loreLines) {
-                    loreComponents.add(color(line));
-                }
-                meta.lore(loreComponents);
-            }
-            stack.setItemMeta(meta);
+    private long getRemainingCooldownMs(UUID uuid) {
+        double hours = plugin.getConfig().getDouble("settings.cooldown-reward.hours", 12.0);
+        long cooldownMs = (long) (hours * 3600_000L);
+        long lastClaim = storage.getLastCooldownClaimMs(uuid, COOLDOWN_REWARD_ID);
+        if (lastClaim <= 0L) {
+            return 0L;
         }
-        return stack;
+        return Math.max(0L, cooldownMs - (System.currentTimeMillis() - lastClaim));
     }
 
-    private Component color(String text) {
-        return legacy.deserialize(text).decoration(TextDecoration.ITALIC, false);
-    }
-
-    private String getMessage(String key, String fallback) {
-        return plugin.getConfig().getString("messages." + key, fallback);
-    }
-
-    private String formatMinutes(long totalMinutes) {
-        long hours = totalMinutes / 60L;
-        long minutes = totalMinutes % 60L;
-        if (hours > 0L) {
-            return hours + "ч " + minutes + "м";
+    private String formatDuration(long ms) {
+        long totalSec = Math.max(0L, ms / 1000L);
+        long h = totalSec / 3600L;
+        long m = (totalSec % 3600L) / 60L;
+        long s = totalSec % 60L;
+        if (h > 0L) {
+            return h + "ч " + m + "м";
         }
-        return minutes + "м";
+        if (m > 0L) {
+            return m + "м " + s + "с";
+        }
+        return s + "с";
     }
 
-    private int normalizeSize(int size) {
-        int clamped = Math.max(9, Math.min(54, size));
-        return ((clamped + 8) / 9) * 9;
-    }
-
-    private Material parseMaterial(String value, Material fallback) {
-        if (value == null || value.isBlank()) {
+    private Material matchMaterial(String name, Material fallback) {
+        if (name == null || name.isBlank()) {
             return fallback;
         }
-        Material mat = Material.matchMaterial(value.trim().toUpperCase());
+        Material mat = Material.matchMaterial(name.trim().toUpperCase());
         return mat != null ? mat : fallback;
     }
 
-    public static final class FreeHolder implements InventoryHolder {
-        private Inventory inventory;
-
-        public void setInventory(Inventory inventory) {
-            this.inventory = inventory;
+    private Sound matchSound(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
         }
-
-        @Override
-        public Inventory getInventory() {
-            return inventory;
+        try {
+            return Sound.valueOf(name.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
+    }
+
+    private ItemStack createItem(Material material, String name, List<String> lore) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(name);
+            if (lore != null && !lore.isEmpty()) {
+                meta.setLore(lore);
+            }
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private String color(String s) {
+        return ChatColor.translateAlternateColorCodes('&', s == null ? "" : s);
     }
 }
