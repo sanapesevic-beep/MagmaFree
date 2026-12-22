@@ -43,7 +43,7 @@ public final class GuiListener implements Listener {
             return;
         }
 
-        for (RewardManager.RewardEntry entry : rewardManager.getAll()) {
+        for (RewardManager.RewardEntry entry : rewardManager.getAll().values()) {
             if (entry.slot() == rawSlot) {
                 guiManager.claimReward(player, entry);
                 guiManager.openMenu(player);
