@@ -13,6 +13,20 @@ import java.util.Map;
 
 public final class RewardManager {
 
+    public record RewardEntry(
+            String id,
+            int slot,
+            int requiredMinutes,
+            String name,
+            Material iconLocked,
+            Material iconAvailable,
+            Material iconClaimed,
+            List<String> lore,
+            List<String> commands,
+            Sound sound
+    ) {
+    }
+
     private final MagmaFreePlugin plugin;
     private final Map<String, RewardEntry> rewards = new LinkedHashMap<>();
 
