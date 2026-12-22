@@ -4,48 +4,48 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.inventory.InventoryHolder;
 
 public final class GuiListener implements Listener {
 
-    private final MagmaFreePlugin plugin;
-    private final RewardManager rewardManager;
     private final GuiManager guiManager;
+    private final RewardManager rewardManager;
 
-    public GuiListener(MagmaFreePlugin plugin, RewardManager rewardManager, GuiManager guiManager) {
-        this.plugin = plugin;
-        this.rewardManager = rewardManager;
+    public GuiListener(GuiManager guiManager, RewardManager rewardManager) {
         this.guiManager = guiManager;
+        this.rewardManager = rewardManager;
     }
 
     @EventHandler
-    public void onInventoryClick(InventoryClickEvent event) {
-        InventoryHolder holder = event.getInventory().getHolder();
-        if (!(holder instanceof GuiManager.FreeHolder)) {
+    public void onClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (!event.getView().getTitle().equals(guiManager.getMenuTitle())) {
             return;
         }
 
         event.setCancelled(true);
-        if (!(event.getWhoClicked() instanceof Player player)) {
-            return;
-        }
 
         int rawSlot = event.getRawSlot();
-        int topSize = event.getInventory().getSize();
-        if (rawSlot < 0 || rawSlot >= topSize) {
+        if (rawSlot < 0 || rawSlot >= event.getInventory().getSize()) {
             return;
         }
 
-        int claimAllSlot = plugin.getConfig().getInt("settings.claim-all-slot", 49);
-        if (rawSlot == claimAllSlot) {
+        if (rawSlot == guiManager.getCooldownSlot()) {
+            guiManager.claimCooldownReward(player);
+            guiManager.openMenu(player);
+            return;
+        }
+
+        if (rawSlot == guiManager.getClaimAllSlot()) {
             guiManager.claimAll(player);
             guiManager.openMenu(player);
             return;
         }
 
-        for (RewardEntry reward : rewardManager.getAll().values()) {
-            if (reward.slot() == rawSlot) {
-                guiManager.claimReward(player, reward);
+        for (RewardManager.RewardEntry entry : rewardManager.getAll()) {
+            if (entry.slot() == rawSlot) {
+                guiManager.claimReward(player, entry);
                 guiManager.openMenu(player);
                 return;
             }
