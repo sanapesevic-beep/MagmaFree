@@ -4,7 +4,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.Sound;
-import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -56,7 +55,7 @@ public final class GuiManager {
         long playedSeconds = storage.getSeconds(uuid);
         long playedMinutes = playedSeconds / 60L;
 
-        for (RewardManager.RewardEntry entry : rewards.getAll()) {
+        for (RewardManager.RewardEntry entry : rewards.getAll().values()) {
             if (entry.slot() < 0 || entry.slot() >= size) {
                 continue;
             }
@@ -187,7 +186,7 @@ public final class GuiManager {
         long playedMinutes = storage.getSeconds(uuid) / 60L;
         int claimedCount = 0;
 
-        for (RewardManager.RewardEntry entry : rewards.getAll()) {
+        for (RewardManager.RewardEntry entry : rewards.getAll().values()) {
             if (COOLDOWN_REWARD_ID.equals(entry.id())) {
                 continue;
             }
