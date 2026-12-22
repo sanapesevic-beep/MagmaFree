@@ -18,6 +18,7 @@ public final class StorageManager {
     private final MagmaFreePlugin plugin;
     private final Map<UUID, Long> playtimeSeconds = new ConcurrentHashMap<>();
     private final Map<UUID, Set<String>> claimedRewards = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<String, Long>> cooldownClaims = new ConcurrentHashMap<>();
     private Connection connection;
 
     public StorageManager(MagmaFreePlugin plugin) {
@@ -58,12 +59,22 @@ public final class StorageManager {
                         PRIMARY KEY (uuid, reward_id)
                     )
                     """);
+
+            stmt.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS cooldown_claims (
+                        uuid TEXT NOT NULL,
+                        reward_id TEXT NOT NULL,
+                        last_claimed_ms INTEGER NOT NULL,
+                        PRIMARY KEY (uuid, reward_id)
+                    )
+                    """);
         }
     }
 
     private void loadAll() throws SQLException {
         playtimeSeconds.clear();
         claimedRewards.clear();
+        cooldownClaims.clear();
 
         try (PreparedStatement ps = connection.prepareStatement("SELECT uuid, seconds FROM player_time");
              ResultSet rs = ps.executeQuery()) {
@@ -80,6 +91,16 @@ public final class StorageManager {
                 UUID uuid = UUID.fromString(rs.getString("uuid"));
                 String rewardId = rs.getString("reward_id");
                 claimedRewards.computeIfAbsent(uuid, k -> ConcurrentHashMap.newKeySet()).add(rewardId);
+            }
+        }
+
+        try (PreparedStatement ps = connection.prepareStatement("SELECT uuid, reward_id, last_claimed_ms FROM cooldown_claims");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                UUID uuid = UUID.fromString(rs.getString("uuid"));
+                String rewardId = rs.getString("reward_id");
+                long lastClaimedMs = rs.getLong("last_claimed_ms");
+                cooldownClaims.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>()).put(rewardId, lastClaimedMs);
             }
         }
     }
@@ -117,9 +138,37 @@ public final class StorageManager {
         }
     }
 
+    public long getLastCooldownClaimMs(UUID uuid, String rewardId) {
+        Map<String, Long> map = cooldownClaims.get(uuid);
+        if (map == null) {
+            return 0L;
+        }
+        return map.getOrDefault(rewardId, 0L);
+    }
+
+    public void setCooldownClaimMs(UUID uuid, String rewardId, long timestampMs) {
+        cooldownClaims.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>()).put(rewardId, timestampMs);
+        if (connection == null) {
+            return;
+        }
+        String sql = """
+                INSERT INTO cooldown_claims (uuid, reward_id, last_claimed_ms) VALUES (?, ?, ?)
+                ON CONFLICT(uuid, reward_id) DO UPDATE SET last_claimed_ms = excluded.last_claimed_ms
+                """;
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            ps.setString(2, rewardId);
+            ps.setLong(3, timestampMs);
+            ps.executeUpdate();
+        } catch (SQLException ex) {
+            plugin.getLogger().severe("Ошибка сохранения кулдауна: " + ex.getMessage());
+        }
+    }
+
     public void resetPlayer(UUID uuid) {
         playtimeSeconds.put(uuid, 0L);
         claimedRewards.remove(uuid);
+        cooldownClaims.remove(uuid);
         if (connection == null) {
             return;
         }
@@ -132,6 +181,10 @@ public final class StorageManager {
                 ps2.setString(1, uuid.toString());
                 ps2.executeUpdate();
             }
+            try (PreparedStatement ps3 = connection.prepareStatement("DELETE FROM cooldown_claims WHERE uuid = ?")) {
+                ps3.setString(1, uuid.toString());
+                ps3.executeUpdate();
+            }
         } catch (SQLException ex) {
             plugin.getLogger().severe("Ошибка сброса игрока: " + ex.getMessage());
         }
@@ -142,14 +195,24 @@ public final class StorageManager {
         if (set != null) {
             set.remove(rewardId);
         }
+        Map<String, Long> cd = cooldownClaims.get(uuid);
+        if (cd != null) {
+            cd.remove(rewardId);
+        }
         if (connection == null) {
             return;
         }
-        String sql = "DELETE FROM claimed_rewards WHERE uuid = ? AND reward_id = ?";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, uuid.toString());
-            ps.setString(2, rewardId);
-            ps.executeUpdate();
+        try {
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM claimed_rewards WHERE uuid = ? AND reward_id = ?")) {
+                ps.setString(1, uuid.toString());
+                ps.setString(2, rewardId);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM cooldown_claims WHERE uuid = ? AND reward_id = ?")) {
+                ps.setString(1, uuid.toString());
+                ps.setString(2, rewardId);
+                ps.executeUpdate();
+            }
         } catch (SQLException ex) {
             plugin.getLogger().severe("Ошибка сброса награды: " + ex.getMessage());
         }
@@ -158,12 +221,14 @@ public final class StorageManager {
     public void resetAll() {
         playtimeSeconds.clear();
         claimedRewards.clear();
+        cooldownClaims.clear();
         if (connection == null) {
             return;
         }
         try (Statement stmt = connection.createStatement()) {
             stmt.executeUpdate("DELETE FROM player_time");
             stmt.executeUpdate("DELETE FROM claimed_rewards");
+            stmt.executeUpdate("DELETE FROM cooldown_claims");
         } catch (SQLException ex) {
             plugin.getLogger().severe("Ошибка полного сброса: " + ex.getMessage());
         }
@@ -171,13 +236,19 @@ public final class StorageManager {
 
     public void resetRewardAll(String rewardId) {
         claimedRewards.values().forEach(set -> set.remove(rewardId));
+        cooldownClaims.values().forEach(map -> map.remove(rewardId));
         if (connection == null) {
             return;
         }
-        String sql = "DELETE FROM claimed_rewards WHERE reward_id = ?";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, rewardId);
-            ps.executeUpdate();
+        try {
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM claimed_rewards WHERE reward_id = ?")) {
+                ps.setString(1, rewardId);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM cooldown_claims WHERE reward_id = ?")) {
+                ps.setString(1, rewardId);
+                ps.executeUpdate();
+            }
         } catch (SQLException ex) {
             plugin.getLogger().severe("Ошибка сброса награды у всех: " + ex.getMessage());
         }
@@ -186,6 +257,7 @@ public final class StorageManager {
     public Set<UUID> getKnownPlayers() {
         Set<UUID> all = new HashSet<>(playtimeSeconds.keySet());
         all.addAll(claimedRewards.keySet());
+        all.addAll(cooldownClaims.keySet());
         return all;
     }
 
