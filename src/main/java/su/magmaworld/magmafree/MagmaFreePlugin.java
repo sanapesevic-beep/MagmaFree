@@ -23,13 +23,13 @@ public final class MagmaFreePlugin extends JavaPlugin {
         this.storageManager = new StorageManager(this);
         this.storageManager.connect();
 
-        this.guiManager = new GuiManager(this, rewardManager, storageManager);
+        this.guiManager = new GuiManager(this, storageManager, rewardManager);
 
         this.timeTracker = new TimeTracker(this, storageManager);
         this.timeTracker.start();
 
         getServer().getPluginManager().registerEvents(
-                new GuiListener(this, rewardManager, guiManager),
+                new GuiListener(guiManager, rewardManager),
                 this
         );
 
